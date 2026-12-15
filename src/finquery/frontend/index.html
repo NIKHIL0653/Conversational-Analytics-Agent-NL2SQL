@@ -589,11 +589,6 @@
       </div>
       <div class="sidebar-scroll">
         <div class="sidebar-section">
-          <div class="section-title">Chat History</div>
-          <div id="history-list"></div>
-        </div>
-
-        <div class="sidebar-section">
           <div class="section-title">Sample Questions</div>
           <div id="sample-list"></div>
         </div>
@@ -646,8 +641,7 @@
       "Which customer segment has the highest average credit score?",
     ];
 
-    let sessionId = localStorage.getItem("finquery_session_id") || crypto.randomUUID();
-    localStorage.setItem("finquery_session_id", sessionId);
+    let sessionId = crypto.randomUUID();
 
     // Local in-memory messages for the active session
     // Each item: { role: 'user'|'assistant', content: string, payload?: object }
@@ -728,75 +722,11 @@
       }
     }
 
-    async function loadSessions() {
-      const list = document.getElementById("history-list");
-      try {
-        const r = await fetch("/api/v1/sessions?limit=25");
-        const data = await r.json();
-        const sessions = data.sessions || [];
-        if (!sessions.length) {
-          list.innerHTML = `<div style="padding:4px 8px;color:var(--text-dim);font-size:0.78rem;">No past chats yet.</div>`;
-          return;
-        }
-        list.innerHTML = "";
-        for (const s of sessions) {
-          const item = document.createElement("div");
-          item.className = "history-item" + (s.session_id === sessionId ? " active" : "");
-          item.onclick = () => selectSession(s.session_id);
-
-          const title = document.createElement("span");
-          title.className = "history-title";
-          title.textContent = s.title || "Untitled Chat";
-
-          const del = document.createElement("button");
-          del.className = "history-del";
-          del.textContent = "×";
-          del.title = "Delete chat";
-          del.onclick = async (e) => {
-            e.stopPropagation();
-            await fetch(`/api/v1/sessions/${encodeURIComponent(s.session_id)}`, { method: "DELETE" });
-            if (s.session_id === sessionId) {
-              startNewChat();
-            } else {
-              loadSessions();
-            }
-          };
-
-          item.appendChild(title);
-          item.appendChild(del);
-          list.appendChild(item);
-        }
-      } catch {
-        list.innerHTML = "";
-      }
-    }
-
-    async function selectSession(id) {
-      sessionId = id;
-      localStorage.setItem("finquery_session_id", sessionId);
-      toggleSidebar(false);
-      try {
-        const r = await fetch(`/api/v1/sessions/${encodeURIComponent(id)}`);
-        const data = await r.json();
-        messages = (data.messages || []).map((m) => ({
-          role: m.role,
-          content: m.content,
-          payload: m.payload || null,
-        }));
-      } catch {
-        messages = [];
-      }
-      renderMessages();
-      loadSessions();
-    }
-
     function startNewChat() {
       sessionId = crypto.randomUUID();
-      localStorage.setItem("finquery_session_id", sessionId);
       messages = [];
       toggleSidebar(false);
       renderMessages();
-      loadSessions();
       inputEl.focus();
     }
 
@@ -1082,7 +1012,6 @@
         isSending = false;
         sendBtn.disabled = false;
         renderMessages();
-        loadSessions();
         loadAudit();
         inputEl.focus();
       }
@@ -1111,8 +1040,8 @@
     // ── Boot ───────────────────────────────────────────────────────────────
     (async function init() {
       renderSamples();
+      renderMessages();
       await Promise.all([loadHealth(), loadCatalog(), loadAudit()]);
-      await selectSession(sessionId);
     })();
   </script>
 </body>

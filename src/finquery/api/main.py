@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
-from finquery.agent.graph import graph
+from finquery.agent.graph import graph, match_conversational_intent
 from finquery.agent.llm_router import get_routing_summary
 from finquery.cache.semantic_cache import get_semantic_cache
 from finquery.config import settings
@@ -264,6 +264,22 @@ def chat(req: ChatRequest, request: Request) -> ChatResponse:
     # Persist user message to audit store
     append_message(session_id, "user", req.message)
 
+    # ── Zero-LLM conversational fast-path (greetings, help, courtesies) ────
+    fast_reply = match_conversational_intent(req.message)
+    if fast_reply:
+        latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+        resp = ChatResponse(
+            session_id=session_id,
+            status="completed",
+            headline=fast_reply["headline"],
+            summary=fast_reply["summary"],
+            follow_up_questions=fast_reply["follow_up_questions"],
+            latency_ms=latency_ms,
+        )
+        append_message(session_id, "assistant", resp.headline, payload=resp.model_dump())
+        _record("conversational", latency_ms=latency_ms)
+        return resp
+
     # ── Semantic Cache lookup (zero LLM cost on repeat executive queries) ─
     backend_name = getattr(settings.warehouse_backend, "value", str(settings.warehouse_backend))
     if settings.semantic_cache_enabled:
@@ -338,6 +354,20 @@ def chat(req: ChatRequest, request: Request) -> ChatResponse:
     intent = final_state.get("intent", "")
     report = final_state.get("report", {})
     qr = final_state.get("query_result", {})
+
+    # ── Conversational fast-path (if invoked via graph directly) ───────────
+    if intent == "conversational":
+        resp = ChatResponse(
+            session_id=session_id,
+            status="completed",
+            headline=report.get("headline", ""),
+            summary=report.get("summary", ""),
+            follow_up_questions=report.get("follow_up_questions", []),
+            latency_ms=round(latency_ms, 2),
+        )
+        append_message(session_id, "assistant", resp.headline, payload=resp.model_dump())
+        _record("conversational", latency_ms=round(latency_ms, 2))
+        return resp
 
     # ── Clarification needed ──────────────────────────────────────────────
     if intent == "ambiguous":

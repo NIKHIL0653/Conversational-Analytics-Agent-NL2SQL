@@ -27,10 +27,15 @@ jobs:
           GEMINI_API_KEY: test-dummy-key
         run: uv run pytest -v --tb=short
 
+      - name: Run offline evals gate
+        env:
+          GEMINI_API_KEY: test-dummy-key
+        run: uv run python -m finquery.evals.runner --mode offline
+
   deploy:
     needs: test
-    # Runs only on pushes to main when GCP_PROJECT_ID secret is configured
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.GCP_PROJECT_ID != ''
+    # Runs on pushes to main (or manual dispatch) when GCP_PROJECT_ID is configured
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.GCP_PROJECT_ID != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -54,9 +59,12 @@ jobs:
             --project ${{ vars.GCP_PROJECT_ID }} \
             --region us-central1 \
             --platform managed \
+            --service-account "finquery-runner@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
             --allow-unauthenticated \
             --min-instances 0 \
-            --max-instances 1 \
+            --max-instances 10 \
+            --concurrency 80 \
+            --cpu 1 \
             --memory 1Gi \
-            --set-env-vars "WAREHOUSE_BACKEND=bigquery,BQ_PROJECT_ID=${{ vars.GCP_PROJECT_ID }},BQ_DATASET=finquery_banking" \
+            --set-env-vars "WAREHOUSE_BACKEND=bigquery,BQ_PROJECT_ID=${{ vars.GCP_PROJECT_ID }},BQ_DATASET=finquery_banking,DATA_DIR=/tmp/finquery_data" \
             --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,NVIDIA_API_KEY=NVIDIA_API_KEY:latest"

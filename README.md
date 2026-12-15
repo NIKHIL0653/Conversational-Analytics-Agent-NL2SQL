@@ -79,7 +79,7 @@ sequenceDiagram
 
 ## Product Capabilities & Technical Features
 
-- **Conversational Ambiguity Resolution (HITL)**: Never guesses on vague prompts; asks 1–3 crisp clarifying questions with clickable quick-reply chips and preserves multi-turn context per session.
+- **Conversational Fast-Path & Ambiguity Resolution (HITL)**: Pure greetings, help requests, and courtesies (*"hi"*, *"what can you do?"*, *"thanks"*) are answered deterministically with **0 LLM calls** and clickable starter queries. For genuine banking queries that are vague, it asks 1–3 crisp clarifying questions with quick-reply chips.
 - **Zero-Cost Multi-Provider Resilience**: Automatic failover from **Google Gemini** to **NVIDIA NIM Nemotron 3.5** if rate limits or transient `503` spikes occur.
 - **Cost & Latency Optimization**:
   - **Model Tiering**: Small/fast models handle intent classification, summarization, and simple lookups; larger reasoning models are reserved for complex SQL and error self-correction.

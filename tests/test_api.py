@@ -174,6 +174,21 @@ class TestChatEndpoint:
         resp = client.get("/")
         assert resp.status_code == 200
         assert "FinQuery" in resp.text
+        assert "Chat History" not in resp.text
+
+    def test_chat_greeting_bypasses_llm(self, client):
+        with patch("finquery.api.main.graph") as mock_graph:
+            for greeting in ("hi", "Hello!", "thanks"):
+                resp = client.post(
+                    "/api/v1/chat",
+                    json={"session_id": str(uuid.uuid4()), "message": greeting},
+                )
+                assert resp.status_code == 200
+                body = resp.json()
+                assert body["status"] == "completed"
+                assert body["headline"] != ""
+                assert len(body["follow_up_questions"]) > 0
+            mock_graph.invoke.assert_not_called()
 
     def test_sessions_list_and_delete(self, client):
         sid = str(uuid.uuid4())
@@ -188,3 +203,30 @@ class TestChatEndpoint:
         del_resp = client.delete(f"/api/v1/sessions/{sid}")
         assert del_resp.status_code == 200
         assert del_resp.json()["deleted"] is True
+
+
+class TestConversationalFastPath:
+    @pytest.mark.parametrize("msg", ["hi", "Hello!", "what can you do?", "thanks", "bye"])
+    def test_conversational_bypasses_llm(self, client, msg):
+        sid = str(uuid.uuid4())
+        with patch("finquery.api.main.graph") as mock_graph:
+            resp = client.post("/api/v1/chat", json={"session_id": sid, "message": msg})
+            mock_graph.invoke.assert_not_called()
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "completed"
+        assert body["headline"]
+        assert body["summary"]
+        assert len(body["follow_up_questions"]) == 3
+        assert body["sql"] == ""
+
+    def test_greeting_with_analytics_question_not_bypassed(self, client):
+        sid = str(uuid.uuid4())
+        with patch("finquery.api.main.graph") as mock_graph:
+            mock_graph.invoke.return_value = _make_completed_state(sid, "hi, what is total loan exposure?")
+            resp = client.post(
+                "/api/v1/chat",
+                json={"session_id": sid, "message": "hi, what is total loan exposure?"},
+            )
+            mock_graph.invoke.assert_called_once()
+        assert resp.status_code == 200

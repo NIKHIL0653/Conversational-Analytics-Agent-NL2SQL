@@ -17,6 +17,7 @@ Compiled LangGraph StateGraph implementing the conversational analytics pipeline
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -43,6 +44,63 @@ from finquery.config import settings
 from finquery.guardrails.sql_validator import validate_sql
 from finquery.warehouse.factory import get_warehouse
 
+_STARTER_QUESTIONS = [
+    "What is our overall loan delinquency rate?",
+    "Show top 5 branches by total deposits",
+    "Break down customer accounts by segment",
+]
+
+_CONVERSATIONAL_RULES: list[tuple[re.Pattern[str], str, str]] = [
+    (
+        re.compile(
+            r"^(hi|hello|hey|hiya|howdy|good\s+(morning|afternoon|evening)|"
+            r"(hi|hello|hey)\s+there)[\s!.,?]*$",
+            re.IGNORECASE,
+        ),
+        "Hi! I'm FinQuery, your Banking Analytics Assistant.",
+        "Ask me any question about branches, customers, accounts, transactions, or loans—I'll write safe, read-only SQL and return KPI metrics and data tables.",
+    ),
+    (
+        re.compile(
+            r"^(who\s+are\s+you|what\s+are\s+you|what\s+is\s+finquery|"
+            r"what\s+can\s+you\s+do|what\s+do\s+you\s+do|how\s+can\s+you\s+help|"
+            r"help(\s+me)?|capabilities|examples|show\s+examples|menu)[\s!.,?]*$",
+            re.IGNORECASE,
+        ),
+        "FinQuery Capabilities",
+        "I translate plain-English banking questions into validated, read-only SQL across branches, customers, accounts, transactions, and loans—complete with KPI cards and data tables.",
+    ),
+    (
+        re.compile(
+            r"^(thanks|thank\s+you(\s+very\s+much)?|thanks\s+a\s+lot|thx|ty|"
+            r"ok|okay|got\s+it|cool|great|awesome|nice)[\s!.,?]*$",
+            re.IGNORECASE,
+        ),
+        "You're welcome!",
+        "Let me know whenever you'd like to explore another banking metric or run a new query.",
+    ),
+    (
+        re.compile(r"^(bye|goodbye|see\s+you(\s+later)?|cya)[\s!.,?]*$", re.IGNORECASE),
+        "Goodbye!",
+        "Feel free to start a new query anytime you need banking analytics.",
+    ),
+]
+
+
+def match_conversational_intent(message: str) -> dict[str, Any] | None:
+    """Return a zero-LLM response dict for pure greetings/help/courtesies, else None."""
+    cleaned = message.strip()
+    if not cleaned:
+        return None
+    for pattern, headline, summary in _CONVERSATIONAL_RULES:
+        if pattern.match(cleaned):
+            return {
+                "headline": headline,
+                "summary": summary,
+                "follow_up_questions": _STARTER_QUESTIONS,
+            }
+    return None
+
 
 def _conversation_text(state: AgentState) -> str:
     """Render message history as a readable transcript for prompt injection."""
@@ -68,6 +126,17 @@ def _format_metric_value(val: Any) -> str:
 def node_plan_or_clarify(state: AgentState) -> dict[str, Any]:
     previous_error = state.get("guardrail_error", "") or state.get("execution_error", "")
     transcript = _conversation_text(state)
+
+    if not previous_error:
+        messages = state.get("messages", [])
+        latest = str(messages[-1].content) if messages else ""
+        fast_reply = match_conversational_intent(latest)
+        if fast_reply:
+            return {
+                "intent": IntentStatus.CONVERSATIONAL.value,
+                "report": fast_reply,
+                "messages": [AIMessage(content=f"**{fast_reply['headline']}**\n\n{fast_reply['summary']}")],
+            }
 
     # Self-correction retry path: repair SQL using the reasoning tier
     if previous_error:
@@ -259,6 +328,8 @@ def node_synthesize_report(state: AgentState) -> dict[str, Any]:
 
 def route_after_plan(state: AgentState) -> str:
     intent = state.get("intent", "")
+    if intent == IntentStatus.CONVERSATIONAL.value:
+        return END
     if intent == IntentStatus.AMBIGUOUS.value:
         return "ask_clarification"
     if intent == IntentStatus.OUT_OF_SCOPE.value:

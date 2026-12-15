@@ -25,6 +25,7 @@ class IntentStatus(str, Enum):
     CLEAR = "clear"
     AMBIGUOUS = "ambiguous"
     OUT_OF_SCOPE = "out_of_scope"
+    CONVERSATIONAL = "conversational"
 
 
 class IntentAssessment(BaseModel):

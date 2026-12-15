@@ -220,12 +220,48 @@ Verify `/api/v1/health` on your live URL (`https://.../api/v1/health`) shows `"w
 
 ---
 
-## Step 8 (Optional): Auto-Deploy on Push via GitHub Actions
+## Step 8: Auto-Deploy on Every Push via GitHub Actions
 
-[ci-deploy.yml](./.github/workflows/ci-deploy.yml) automatically runs `pytest` on every push/PR to `main`. To also auto-deploy to Cloud Run on push to `main`:
-1. In your GitHub repo **Settings → Secrets and variables → Actions**:
-   - Add **Variable**: `GCP_PROJECT_ID`
-   - Add **Secrets**: `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SA`
+[ci-deploy.yml](./.github/workflows/ci-deploy.yml) runs `pytest` + offline evals on every push to `main` and then auto-deploys to **Cloud Run** (`--min-instances 0 --max-instances 10 --concurrency 80`).
+
+To authorize GitHub Actions to deploy to your GCP project (one-time setup):
+
+```powershell
+# 1. Create a deployer Service Account with Cloud Run + Cloud Build + IAM roles
+gcloud iam service-accounts create github-deployer --display-name="GitHub Actions Deployer"
+
+foreach ($role in @("roles/run.admin", "roles/cloudbuild.builds.editor", "roles/artifactregistry.writer", "roles/storage.admin", "roles/iam.serviceAccountUser")) {
+  gcloud projects add-iam-policy-binding YOUR_PROJECT_ID `
+    --member="serviceAccount:github-deployer@YOUR_PROJECT_ID.iam.gserviceaccount.com" `
+    --role="$role"
+}
+
+# 2. Create Workload Identity Pool & OIDC Provider for GitHub
+gcloud iam workload-identity-pools create "github-pool" --location="global" --display-name="GitHub Pool"
+
+gcloud iam workload-identity-pools providers create-oidc "github-provider" `
+  --location="global" `
+  --workload-identity-pool="github-pool" `
+  --display-name="GitHub Provider" `
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" `
+  --attribute-condition="assertion.repository=='NIKHIL0653/Conversational-Analytics-Agent-NL2SQL'" `
+  --issuer-uri="https://token.actions.githubusercontent.com"
+
+# 3. Allow your GitHub repo to impersonate github-deployer
+$PROJECT_NUM = gcloud projects describe YOUR_PROJECT_ID --format="value(projectNumber)"
+gcloud iam service-accounts add-iam-policy-binding "github-deployer@YOUR_PROJECT_ID.iam.gserviceaccount.com" `
+  --role="roles/iam.workloadIdentityUser" `
+  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUM/locations/global/workloadIdentityPools/github-pool/attribute.repository/NIKHIL0653/Conversational-Analytics-Agent-NL2SQL"
+
+# 4. Print the exact value to paste into GCP_WORKLOAD_IDENTITY_PROVIDER
+gcloud iam workload-identity-pools providers describe "github-provider" `
+  --location="global" --workload-identity-pool="github-pool" --format="value(name)"
+```
+
+Then in your GitHub repo **Settings → Secrets and variables → Actions**:
+- **Variable**: `GCP_PROJECT_ID` = `YOUR_PROJECT_ID`
+- **Secret**: `GCP_WORKLOAD_IDENTITY_PROVIDER` = *(output from step 4 above)*
+- **Secret**: `GCP_DEPLOY_SA` = `github-deployer@YOUR_PROJECT_ID.iam.gserviceaccount.com`
 
 ---
 
