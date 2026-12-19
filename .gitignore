@@ -17,3 +17,7 @@ credentials/
 data/
 .pytest_cache/
 .ruff_cache/
+
+# Internal markdown docs (keep README.md for GitHub & Docker build)
+*.md
+!README.md
