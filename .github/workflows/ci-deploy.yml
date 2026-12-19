@@ -53,12 +53,16 @@ jobs:
         run: uv run python -m finquery.evals.runner --mode offline
 
       - name: Run live LLM-as-a-Judge evals (if GEMINI_API_KEY secret is set)
-        if: ${{ secrets.GEMINI_API_KEY != '' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: uv run python -m finquery.evals.runner --mode live
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then
+            uv run python -m finquery.evals.runner --mode live
+          else
+            echo "Skipping live evals (GEMINI_API_KEY secret not set in GitHub Actions)"
+          fi
 
       - name: Upload eval scorecard artifact
         if: always()
