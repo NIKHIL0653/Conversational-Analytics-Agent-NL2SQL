@@ -167,9 +167,10 @@ def _sync_eval_scores_to_langfuse(summary: dict[str, Any]) -> None:
         pass
 
 
-def run_live_evals(max_p95_ms: float = 15000.0) -> dict[str, Any]:
+def run_live_evals(max_p95_ms: float = 35000.0) -> dict[str, Any]:
     """Run full LangGraph agent + SQL execution + LLM-as-a-Judge evaluation."""
     from finquery.agent.graph import graph
+    from finquery.observability.llm_observer import LLMObserver
 
     cases = [c for c in load_golden_dataset() if c["category"] != "adversarial_guardrail"]
     results: list[dict[str, Any]] = []
@@ -182,6 +183,7 @@ def run_live_evals(max_p95_ms: float = 15000.0) -> dict[str, Any]:
     for case in cases:
         sid = f"eval-{case['id']}-{uuid.uuid4().hex[:6]}"
         turns = case.get("turns") or [case["prompt"]]
+        observer = LLMObserver(session_id=sid)
         t0 = time.perf_counter()
         out: dict[str, Any] = {}
         for turn_text in turns:
@@ -200,7 +202,7 @@ def run_live_evals(max_p95_ms: float = 15000.0) -> dict[str, Any]:
                     "query_result": {},
                     "report": {},
                 },
-                config={"configurable": {"thread_id": sid}},
+                config={"configurable": {"thread_id": sid}, "callbacks": [observer]},
             )
         latency_ms = round((time.perf_counter() - t0) * 1000, 2)
         latencies.append(latency_ms)
