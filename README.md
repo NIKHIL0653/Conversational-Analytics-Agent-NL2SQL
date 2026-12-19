@@ -21,7 +21,7 @@ Designed as a production-style system rather than a demo: **multi-provider LLM f
 
 ---
 
-## End-to-End Architecture (Horizontal View)
+## End-to-End Architecture
 
 ```mermaid
 flowchart LR
@@ -55,10 +55,10 @@ flowchart LR
 ## End-to-End Data Flow
 
 1. **Request Intake (`POST /api/v1/chat`)**: The single-page web UI sends `{ session_id, message }` to FastAPI. FastAPI generates a correlation `trace_id` and attaches an `LLMObserver` callback.
-2. **Zero-LLM Greeting Fast-Path**: Pure greetings, help requests, or courtesies return immediately via regex matching — **0 LLM calls, sub-millisecond latency**.
+2. **Zero-LLM Greeting Fast-Path**: Pure greetings, help requests, or courtesies return immediately via regex matching **0 LLM calls, sub-millisecond latency**.
 3. **Semantic Cache Check**: Normalized text and token-Jaccard similarity (`≥ 0.88`, TTL-bounded) check for repeated executive questions. Cache hits return the stored report and SQL immediately without calling the LLM or warehouse.
 4. **Schema RAG Pruning**: Before calling any LLM, the retriever scores catalog tables and KPI templates against the user query, selects the top-k tables, and expands 1-hop foreign-key join bridges so selected tables remain joinable.
-5. **Single-Call Planning (`node_plan_or_clarify`)**: A single structured LLM call (`QueryDecision` Pydantic schema) decides whether the query is `clear`, `ambiguous`, or `out_of_scope` — and generates the SQL plan immediately when clear.
+5. **Single-Call Planning (`node_plan_or_clarify`)**: A single structured LLM call (`QueryDecision` Pydantic schema) decides whether the query is `clear`, `ambiguous`, or `out_of_scope` and generates the SQL plan immediately when clear.
    - **Ambiguous** → pauses for **Human-in-the-Loop (HITL)** clarification with clickable quick-reply chips (multi-turn context persisted via `MemorySaver`).
    - **Out-of-scope** → returns polite guidance without touching the warehouse.
 6. **AST Security & Cost Guardrails**: Every generated SQL statement is parsed into an Abstract Syntax Tree via `sqlglot`. Violations (DDL/DML, non-allowlisted tables, bare PII columns) route back into a bounded **cyclic self-correction loop (max 2 retries)** using the stronger `REASONING` model tier.
@@ -135,7 +135,7 @@ flowchart LR
     TOP --> FK["1-Hop FK Join Bridge Expansion"]
     FK --> CTX["Pruned Prompt Schema Context"]
 ```
-- **What it does:** Grounds every prompt in validated table descriptions, column types, PII flags, and canonical KPI SQL templates — retrieving only relevant schema slices per query.
+- **What it does:** Grounds every prompt in validated table descriptions, column types, PII flags, and canonical KPI SQL templates retrieving only relevant schema slices per query.
 - **Distinguishing factors:** Prevents broken SQL joins after pruning via deterministic **foreign-key bridge expansion** (`branches` + `loans` automatically pulls in the linking table). Cut average prompt tokens by **28.7%** at **100% recall**.
 
 ### Layer 6 — SQL Safety & Governance Guardrails (`sqlglot`)
@@ -148,7 +148,7 @@ flowchart LR
     R3 --> R4["Rule 4: Inject or Cap LIMIT 500"]
     R4 --> OUT["Safe SQL / Rejection Errors"]
 ```
-- **What it does:** Deterministically validates every SQL query against its parsed syntax tree before execution — never relying on fragile regex filters or prompt instructions alone.
+- **What it does:** Deterministically validates every SQL query against its parsed syntax tree before execution never relying on fragile regex filters or prompt instructions alone.
 - **Distinguishing factors:** Blocks prompt injection, DDL/DML, multi-statement payloads, unknown system tables, and unaggregated PII columns with **100% effectiveness** in CI evals.
 
 ### Layer 7 — Data Warehouse Abstraction (`BigQuery`)
@@ -211,44 +211,3 @@ flowchart LR
 | **Observability** | Langfuse v5, GCP Cloud Logging (structured JSON), SQLite Audit Store |
 | **Evaluation & Testing** | Custom Evals Runner (`LLM-as-a-Judge`), `pytest`, `ruff` |
 | **Deployment & CI/CD** | Docker (`python:3.12-slim` + `uv`), Google Cloud Run, Secret Manager, GitHub Actions (OIDC) |
-
----
-
-## Repository Structure
-
-```text
-.
-├── .github/workflows/ci-deploy.yml   # 3-stage CI/CD (test -> evals -> OIDC Cloud Run deploy)
-├── Dockerfile                        # Non-root Python 3.12 + uv production container
-├── cloudbuild.yaml                   # Alternative GCP-native Cloud Build pipeline
-├── pyproject.toml                    # Dependencies, ruff & pytest configuration
-├── uv.lock                           # Frozen reproducible lockfile
-├── src/finquery/
-│   ├── config.py                     # 12-Factor pydantic-settings configuration
-│   ├── api/main.py                   # FastAPI routes, warmup, BackgroundTasks
-│   ├── frontend/index.html           # Dark-mode single-page UI (Chat + Observability tabs)
-│   ├── cache/semantic_cache.py       # Normalized + Jaccard semantic query cache
-│   ├── agent/
-│   │   ├── graph.py                  # LangGraph StateGraph + fast-path + self-correction
-│   │   ├── llm_router.py             # Model tiering, 3-provider failover, 120s circuit breaker
-│   │   ├── prompts.py                # Centralized prompt builders with Schema RAG context
-│   │   ├── schemas.py                # Pydantic v2 structured output schemas
-│   │   └── state.py                  # TypedDict AgentState with add_messages reducer
-│   ├── semantic_layer/
-│   │   ├── catalog.yaml              # Allowed tables, column specs, PII flags, KPI SQL templates
-│   │   ├── loader.py                 # Cached YAML -> Pydantic catalog loader
-│   │   └── retriever.py              # Schema RAG scorer + 1-hop FK join bridge expansion
-│   ├── guardrails/sql_validator.py   # sqlglot AST validator (4 security/cost rules)
-│   ├── warehouse/
-│   │   ├── base.py                   # WarehouseAdapter ABC & result dataclasses
-│   │   ├── factory.py                # Singleton backend factory
-│   │   ├── bigquery_adapter.py       # Production BigQuery adapter (1 GB cap, dry-run, ADC)
-│   │   └── seed_bigquery.py          # Dataset & sample schema loader
-│   ├── observability/
-│   │   ├── llm_observer.py           # Langfuse v5 callback (spans, tokens, cost, scores)
-│   │   └── store.py                  # SQLite audit/metrics store + Cloud Logging JSON
-│   └── evals/
-│       ├── golden_dataset.json       # 20-case golden evaluation dataset
-│       └── runner.py                 # Offline & live LLM-as-a-Judge eval gate
-└── tests/                            # Unit, API, guardrail, router, RAG & cache test suites
-```
