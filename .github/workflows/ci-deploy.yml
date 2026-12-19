@@ -1,13 +1,14 @@
-name: CI & Cloud Run Deploy
+name: CI, Evals & Cloud Run Deploy
 
 on:
   push:
-    branches: [main]
+    branches: [main, prod]
   pull_request:
-    branches: [main]
+    branches: [main, prod]
   workflow_dispatch:
 
 jobs:
+  # ── Stage 1: Static Lint + Full Unit & API Test Suite ───────────────────
   test:
     runs-on: ubuntu-latest
     steps:
@@ -22,20 +23,55 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --all-extras
 
+      - name: Lint (ruff)
+        run: uv run ruff check src tests
+
       - name: Run pytest suite
         env:
           GEMINI_API_KEY: test-dummy-key
         run: uv run pytest -v --tb=short
 
-      - name: Run offline evals gate
+  # ── Stage 2: Enterprise Evals Gate (Offline + Optional Live Judge) ──────
+  evals:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+
+      - name: Run offline evals gate (100% guardrail safety + Schema RAG)
         env:
           GEMINI_API_KEY: test-dummy-key
         run: uv run python -m finquery.evals.runner --mode offline
 
+      - name: Run live LLM-as-a-Judge evals (if GEMINI_API_KEY secret is set)
+        if: ${{ secrets.GEMINI_API_KEY != '' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: uv run python -m finquery.evals.runner --mode live
+
+      - name: Upload eval scorecard artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-scorecard
+          path: data/eval_reports/latest_eval.json
+          if-no-files-found: ignore
+
+  # ── Stage 3: Keyless OIDC Deploy to Cloud Run + Post-Deploy Smoke Test ──
   deploy:
-    needs: test
-    # Runs on pushes to main (or manual dispatch) when GCP_PROJECT_ID is configured
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.GCP_PROJECT_ID != ''
+    needs: [test, evals]
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/prod') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.GCP_PROJECT_ID != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -43,7 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Authenticate to Google Cloud
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -54,7 +90,7 @@ jobs:
 
       - name: Deploy to Cloud Run
         run: |
-          gcloud run deploy finquery \
+          gcloud run deploy conversational-analytics-nl2sql \
             --source . \
             --project ${{ vars.GCP_PROJECT_ID }} \
             --region us-central1 \
@@ -67,4 +103,10 @@ jobs:
             --cpu 1 \
             --memory 1Gi \
             --set-env-vars "WAREHOUSE_BACKEND=bigquery,BQ_PROJECT_ID=${{ vars.GCP_PROJECT_ID }},BQ_DATASET=finquery_banking,DATA_DIR=/tmp/finquery_data" \
-            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,NVIDIA_API_KEY=NVIDIA_API_KEY:latest"
+            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,NVIDIA_API_KEY=NVIDIA_API_KEY:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest"
+
+      - name: Post-deploy health smoke check
+        run: |
+          URL=$(gcloud run services describe conversational-analytics-nl2sql --project ${{ vars.GCP_PROJECT_ID }} --region us-central1 --format='value(status.url)')
+          echo "Deployed URL: $URL"
+          curl -fsSL "$URL/api/v1/health" | grep -q '"warehouse_connected":true'

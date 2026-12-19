@@ -50,20 +50,22 @@ class DuckDBAdapter(WarehouseAdapter):
 
     def dry_run(self, sql: str) -> DryRunResult:
         """DuckDB has no byte estimation; just parse-validate the SQL."""
+        con = self._connect()
         try:
-            con = self._connect()
             con.execute(f"EXPLAIN {sql}")
-            con.close()
             return DryRunResult(bytes_processed=0, estimated_cost_usd=0.0)
         except Exception as e:
             return DryRunResult(bytes_processed=0, error=str(e))
+        finally:
+            con.close()
 
     def health_check(self) -> bool:
+        con = self._connect()
         try:
-            con = self._connect()
             tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
-            con.close()
             required = {"branches", "customers", "accounts", "transactions", "loans"}
             return required.issubset(tables)
         except Exception:
             return False
+        finally:
+            con.close()

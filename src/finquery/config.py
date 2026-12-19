@@ -34,12 +34,28 @@ class Settings(BaseSettings):
     nvidia_fast_model: str = Field("nvidia/nemotron-3.5-lightning-30b-a3b")
     nvidia_reasoning_model: str = Field("nvidia/nemotron-3.5-super-vl-120b-a12b")
 
+    # Optional free-tier failover provider: OpenRouter (:free models)
+    openrouter_api_key: str | None = Field(None, description="OpenRouter API key (:free failover)")
+    openrouter_base_url: str = Field("https://openrouter.ai/api/v1")
+    openrouter_fast_model: str = Field("meta-llama/llama-3.1-8b-instruct:free")
+    openrouter_reasoning_model: str = Field("meta-llama/llama-3.3-70b-instruct:free")
+
     # --- Schema RAG & Semantic Caching ---
     schema_top_k: int = Field(3, description="Top-k tables retrieved per query")
     semantic_cache_enabled: bool = Field(True)
     semantic_cache_ttl_seconds: int = Field(3600)
     semantic_cache_threshold: float = Field(0.88)
     redis_url: str | None = Field(None, description="Optional Redis URL; defaults to SQLite")
+
+    # --- Langfuse LLM Observability (optional) ---
+    langfuse_public_key: str | None = Field(None)
+    langfuse_secret_key: str | None = Field(None)
+    langfuse_host: str = Field("https://cloud.langfuse.com")
+    langfuse_base_url: str | None = Field(None)
+
+    @property
+    def effective_langfuse_url(self) -> str:
+        return (self.langfuse_base_url or self.langfuse_host or "https://cloud.langfuse.com").strip()
 
     # --- Storage & Warehouse ---
     data_dir: Path = Field(Path("./data"), description="Writable dir for SQLite state/cache (/tmp on Cloud Run)")

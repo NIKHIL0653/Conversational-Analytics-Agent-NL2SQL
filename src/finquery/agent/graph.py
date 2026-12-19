@@ -298,8 +298,8 @@ def node_synthesize_report(state: AgentState) -> dict[str, Any]:
     row_count = qr.get("row_count", 0)
     sql_explanation = state.get("report", {}).get("sql_explanation", "")
 
-    # Fast deterministic path for small tables (1 LLM call total end-to-end)
-    if row_count <= 5 and len(columns) <= 4:
+    # Fast deterministic path for small/medium tables (1 LLM call total end-to-end)
+    if row_count <= 20 and len(columns) <= 6:
         report = _build_fast_report(columns, rows, row_count, sql_explanation)
     else:
         preview_rows = rows[:10]

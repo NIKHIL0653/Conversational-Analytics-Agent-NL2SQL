@@ -25,6 +25,7 @@ class BigQueryAdapter(WarehouseAdapter):
     ) -> None:
         # Lazy import so DuckDB-only setups don't need GCP libs installed
         from pathlib import Path
+
         from google.cloud import bigquery  # type: ignore
         from google.oauth2 import service_account  # type: ignore
 

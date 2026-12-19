@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -27,6 +28,7 @@ from finquery.agent.graph import graph, match_conversational_intent
 from finquery.agent.llm_router import get_routing_summary
 from finquery.cache.semantic_cache import get_semantic_cache
 from finquery.config import settings
+from finquery.observability.llm_observer import LLMObserver
 from finquery.observability.store import (
     append_message,
     delete_session,
@@ -46,10 +48,23 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 # App setup
 # ---------------------------------------------------------------------------
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Warm up semantic catalog, cache, and warehouse on container startup."""
+    try:
+        load_catalog()
+        get_semantic_cache()
+        get_warehouse().health_check()
+    except Exception:
+        pass
+    yield
+
+
 app = FastAPI(
     title="FinQuery API",
     description="Enterprise conversational analytics agent for financial banking.",
     version="1.0.0",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(
@@ -219,7 +234,7 @@ def cache_clear() -> dict[str, bool]:
 
 
 @app.post("/api/v1/chat", response_model=ChatResponse, tags=["Agent"])
-def chat(req: ChatRequest, request: Request) -> ChatResponse:
+def chat(req: ChatRequest, request: Request, background_tasks: BackgroundTasks) -> ChatResponse:
     """
     Main conversational endpoint.
     
@@ -232,6 +247,9 @@ def chat(req: ChatRequest, request: Request) -> ChatResponse:
     session_id = req.session_id
     trace_id = _extract_trace_id(request)
 
+    observer = LLMObserver(trace_id=trace_id, session_id=session_id)
+    backend_name = getattr(settings.warehouse_backend, "value", str(settings.warehouse_backend))
+
     def _record(
         status: str,
         *,
@@ -241,6 +259,7 @@ def chat(req: ChatRequest, request: Request) -> ChatResponse:
         cache_hit: bool = False,
         latency_ms: float,
     ) -> None:
+        llm_stats = observer.summary()
         log_query(
             session_id,
             req.message,
@@ -249,6 +268,7 @@ def chat(req: ChatRequest, request: Request) -> ChatResponse:
             guardrail_pass=guardrail_pass,
             row_count=row_count,
             latency_ms=latency_ms,
+            **llm_stats,
         )
         emit_turn_log(
             trace_id=trace_id,
@@ -259,6 +279,21 @@ def chat(req: ChatRequest, request: Request) -> ChatResponse:
             guardrail_pass=guardrail_pass,
             row_count=row_count,
             project_id=settings.bq_project_id,
+            model_used=llm_stats["model_used"],
+            provider=llm_stats["provider"],
+            input_tokens=llm_stats["input_tokens"],
+            output_tokens=llm_stats["output_tokens"],
+            total_tokens=llm_stats["total_tokens"],
+            llm_calls=llm_stats["llm_calls"],
+            estimated_cost_usd=llm_stats["estimated_cost_usd"],
+        )
+        background_tasks.add_task(
+            observer.finalize,
+            user_prompt=req.message,
+            status=status,
+            guardrail_pass=guardrail_pass,
+            cache_hit=cache_hit,
+            tags=["finquery", backend_name],
         )
 
     # Persist user message to audit store
@@ -281,7 +316,6 @@ def chat(req: ChatRequest, request: Request) -> ChatResponse:
         return resp
 
     # ── Semantic Cache lookup (zero LLM cost on repeat executive queries) ─
-    backend_name = getattr(settings.warehouse_backend, "value", str(settings.warehouse_backend))
     if settings.semantic_cache_enabled:
         cached = get_semantic_cache().lookup(req.message, backend=backend_name)
         if cached:
@@ -301,8 +335,11 @@ def chat(req: ChatRequest, request: Request) -> ChatResponse:
             )
             return resp
 
-    # Build initial state payload
-    config = {"configurable": {"thread_id": session_id}}
+    # Build initial state payload + LLMObserver callback
+    config: dict[str, Any] = {
+        "configurable": {"thread_id": session_id},
+        "callbacks": [observer],
+    }
     state_input = {
         "messages": [HumanMessage(content=req.message)],
         "session_id": session_id,

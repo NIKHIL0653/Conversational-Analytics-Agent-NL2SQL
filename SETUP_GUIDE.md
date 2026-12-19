@@ -169,6 +169,15 @@ Remove-Item "$PWD\gemini.tmp"
 [System.IO.File]::WriteAllText("$PWD\nvidia.tmp", "YOUR_NVIDIA_API_KEY")
 gcloud secrets create NVIDIA_API_KEY --data-file="$PWD\nvidia.tmp"
 Remove-Item "$PWD\nvidia.tmp"
+
+# Optional: Langfuse LLM Observability secrets
+[System.IO.File]::WriteAllText("$PWD\lf_pub.tmp", "YOUR_LANGFUSE_PUBLIC_KEY")
+gcloud secrets create LANGFUSE_PUBLIC_KEY --data-file="$PWD\lf_pub.tmp"
+Remove-Item "$PWD\lf_pub.tmp"
+
+[System.IO.File]::WriteAllText("$PWD\lf_sec.tmp", "YOUR_LANGFUSE_SECRET_KEY")
+gcloud secrets create LANGFUSE_SECRET_KEY --data-file="$PWD\lf_sec.tmp"
+Remove-Item "$PWD\lf_sec.tmp"
 ```
 
 ### 7.4 Create a Dedicated Cloud Run Service Account (Least Privilege)
@@ -192,6 +201,14 @@ gcloud secrets add-iam-policy-binding GEMINI_API_KEY `
 gcloud secrets add-iam-policy-binding NVIDIA_API_KEY `
   --member="serviceAccount:finquery-runner@YOUR_PROJECT_ID.iam.gserviceaccount.com" `
   --role="roles/secretmanager.secretAccessor"
+
+gcloud secrets add-iam-policy-binding LANGFUSE_PUBLIC_KEY `
+  --member="serviceAccount:finquery-runner@YOUR_PROJECT_ID.iam.gserviceaccount.com" `
+  --role="roles/secretmanager.secretAccessor"
+
+gcloud secrets add-iam-policy-binding LANGFUSE_SECRET_KEY `
+  --member="serviceAccount:finquery-runner@YOUR_PROJECT_ID.iam.gserviceaccount.com" `
+  --role="roles/secretmanager.secretAccessor"
 ```
 
 ### 7.5 Deploy to Cloud Run & Get Your Live URL
@@ -205,8 +222,8 @@ gcloud run deploy finquery `
   --max-instances 10 `
   --concurrency 80 `
   --memory 1Gi `
-  --set-env-vars "WAREHOUSE_BACKEND=bigquery,BQ_PROJECT_ID=YOUR_PROJECT_ID,BQ_DATASET=finquery_banking,DATA_DIR=/tmp/finquery_data" `
-  --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,NVIDIA_API_KEY=NVIDIA_API_KEY:latest"
+  --set-env-vars "WAREHOUSE_BACKEND=bigquery,BQ_PROJECT_ID=YOUR_PROJECT_ID,BQ_DATASET=finquery_banking,DATA_DIR=/tmp/finquery_data,LANGFUSE_BASE_URL=https://cloud.langfuse.com" `
+  --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,NVIDIA_API_KEY=NVIDIA_API_KEY:latest,LANGFUSE_PUBLIC_KEY=LANGFUSE_PUBLIC_KEY:latest,LANGFUSE_SECRET_KEY=LANGFUSE_SECRET_KEY:latest"
 ```
 When deployment finishes, `gcloud` prints your live HTTPS link:
 ```text
@@ -281,9 +298,14 @@ uv run python -m finquery.evals.runner --mode live
 ```
 Results are saved to `./data/eval_reports/latest_eval.json`.
 
-### 9.3 Live Observability
-- **Operational Metrics API**: `GET /api/v1/metrics` returns total queries, cache hit rate, guardrail block rate, and avg/p95 latency.
-- **Google Cloud Logging**: On Cloud Run, every turn emits structured JSON logs (`trace_id`, `status`, `cache_hit`, `guardrail_pass`, `latency_ms`) directly to Cloud Logging.
+### 9.3 Live Observability (Langfuse + Built-In Dashboard + Cloud Logging)
+- **Built-In Recruiter Dashboard**: Click the **Observability** tab in the web UI (`http://localhost:8000`) to view Total Queries, Total Tokens, Avg/P95 Latency, Cache Hit Rate, Guardrail Blocks, Error Rate, Estimated Cost, and Model/Provider breakdowns without needing any login.
+- **Langfuse LLM Tracing (Optional)**:
+  1. Sign up for the free tier at [cloud.langfuse.com](https://cloud.langfuse.com) → **Project Settings → API Keys**.
+  2. Paste `LANGFUSE_PUBLIC_KEY=pk-lf-...` and `LANGFUSE_SECRET_KEY=sk-lf-...` into `.env` (keep `LANGFUSE_HOST=https://cloud.langfuse.com` or your self-hosted URL).
+  3. Restart `uvicorn` — every LangGraph turn will stream full spans, tokens, and cost into Langfuse.
+- **Operational Metrics API**: `GET /api/v1/metrics` returns all aggregated KPIs in JSON.
+- **Google Cloud Logging**: On Cloud Run, every turn emits structured JSON logs (`trace_id`, `status`, `model_used`, `total_tokens`, `estimated_cost_usd`, `cache_hit`, `guardrail_pass`, `latency_ms`) directly to Cloud Logging.
 
 ---
 

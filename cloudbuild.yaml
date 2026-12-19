@@ -1,7 +1,7 @@
 substitutions:
   _REGION: us-central1
   _REPO: finquery
-  _SERVICE: finquery-agent
+  _SERVICE: conversational-analytics-nl2sql
   _BQ_DATASET: finquery_banking
 
 steps:
@@ -35,8 +35,8 @@ steps:
       - "--concurrency=80"
       - "--cpu=1"
       - "--memory=1Gi"
-      - "--set-env-vars=WAREHOUSE_BACKEND=bigquery,BQ_PROJECT_ID=$PROJECT_ID,BQ_DATASET=${_BQ_DATASET},DATA_DIR=/tmp/finquery_data"
-      - "--set-secrets=GEMINI_API_KEY=GEMINI_API_KEY:latest,NVIDIA_API_KEY=NVIDIA_API_KEY:latest"
+      - "--set-env-vars=WAREHOUSE_BACKEND=bigquery,BQ_PROJECT_ID=$PROJECT_ID,BQ_DATASET=${_BQ_DATASET},DATA_DIR=/tmp/finquery_data,LANGFUSE_BASE_URL=https://cloud.langfuse.com"
+      - "--set-secrets=GEMINI_API_KEY=GEMINI_API_KEY:latest,NVIDIA_API_KEY=NVIDIA_API_KEY:latest,LANGFUSE_PUBLIC_KEY=LANGFUSE_PUBLIC_KEY:latest,LANGFUSE_SECRET_KEY=LANGFUSE_SECRET_KEY:latest"
 
 images:
   - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA"
